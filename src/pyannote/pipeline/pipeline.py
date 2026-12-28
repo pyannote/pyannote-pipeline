@@ -393,7 +393,7 @@ class Pipeline:
         Parameters
         ----------
         params : `dict`
-            Nested dictionary of parameters.
+            Nested dictionary of parameters. Frozen parameters may be omitted.
 
         Returns
         -------
@@ -403,6 +403,16 @@ class Pipeline:
 
         # imported here to avoid circular imports
         from .parameter import Frozen
+
+        for name, param in self._parameters.items():
+            if name not in params and isinstance(param, Frozen):
+                setattr(self, name, param.value)
+
+        params = dict(params)
+        for name, pipeline in self._pipelines.items():
+            # Visit omitted subpipelines only if they have frozen defaults.
+            if name not in params and pipeline._flattened_parameters(frozen=True):
+                params[name] = {}
 
         for name, value in params.items():
             # recursively call `instantiate` with sub-pipelines
@@ -418,7 +428,8 @@ class Pipeline:
 
             # instantiate parameter value
             if name in self._parameters:
-                param = getattr(self, name)
+                # An earlier call may already have set the instance attribute.
+                param = self._parameters[name]
                 # overwrite provided value of frozen parameters
                 if isinstance(param, Frozen) and param.value != value:
                     msg = (

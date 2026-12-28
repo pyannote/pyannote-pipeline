@@ -24,6 +24,8 @@
 # Hervé BREDIN - http://herve.niderb.fr
 # Hadrien TITEUX
 
+import pytest
+
 from pyannote.pipeline import Pipeline
 from pyannote.pipeline.parameter import Integer, ParamDict, Uniform
 
@@ -78,3 +80,74 @@ def test_pipeline_with_subpipeline():
     }
 
     pipeline_tester(pl, fake_params)
+
+
+def test_instantiate_fills_missing_frozen_parameters():
+    class TestPipeline(Pipeline):
+        def __init__(self):
+            super().__init__()
+            self.fixed = Uniform(0, 1)
+            self.tuned = Integer(3, 10)
+
+        def initialize(self):
+            self.initialized_with = (self.fixed, self.tuned)
+
+    pipeline = TestPipeline().freeze({"fixed": 0.25})
+    params = {"tuned": 7}
+
+    assert pipeline.instantiate(params) is pipeline
+    assert pipeline.initialized_with == (0.25, 7)
+    assert pipeline.instantiated
+    assert params == {"tuned": 7}
+
+
+def test_instantiate_fills_frozen_parameters_in_omitted_subpipelines():
+    class SubPipeline(Pipeline):
+        def __init__(self):
+            super().__init__()
+            self.fixed = Uniform(0, 1)
+            self.initializations = 0
+
+        def initialize(self):
+            self.initializations += 1
+
+    pipeline = Pipeline()
+    pipeline.branch = Pipeline()
+    pipeline.branch.leaf = SubPipeline()
+    pipeline.unrelated = SubPipeline()
+    pipeline.freeze({"branch": {"leaf": {"fixed": 0.75}}})
+
+    pipeline.instantiate({})
+
+    assert pipeline.branch.leaf.fixed == 0.75
+    assert pipeline.branch.leaf.instantiated
+    assert pipeline.branch.leaf.initializations == 1
+    assert pipeline.unrelated.initializations == 0
+
+
+def test_instantiate_combines_frozen_and_supplied_subpipeline_params():
+    pipeline = Pipeline()
+    pipeline.subpl = Pipeline()
+    pipeline.subpl.fixed = Uniform(0, 1)
+    pipeline.subpl.tuned = Integer(3, 10)
+    pipeline.freeze({"subpl": {"fixed": 0.25}})
+    params = {"subpl": {"tuned": 7}}
+
+    pipeline.instantiate(params)
+
+    assert pipeline.parameters(instantiated=True) == {
+        "subpl": {"fixed": 0.25, "tuned": 7}
+    }
+    assert params == {"subpl": {"tuned": 7}}
+
+
+def test_instantiate_preserves_frozen_value_on_repeated_calls():
+    pipeline = Pipeline()
+    pipeline.fixed = Uniform(0, 1)
+    pipeline.freeze({"fixed": 0.25})
+    pipeline.instantiate({"fixed": 0.25})
+
+    with pytest.warns(UserWarning, match="Parameter 'fixed' is frozen"):
+        pipeline.instantiate({"fixed": 0.75})
+
+    assert pipeline.fixed == 0.25
