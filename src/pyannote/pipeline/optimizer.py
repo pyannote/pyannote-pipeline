@@ -28,6 +28,7 @@ import time
 import warnings
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from pathlib import Path
+from statistics import fmean
 
 import numpy as np
 import optuna.logging
@@ -396,29 +397,32 @@ class Optimizer:
             trial.set_user_attr("processing_time", sum(processing_time))
             trial.set_user_attr("evaluation_time", sum(evaluation_time))
 
-            estimates = []
-            if metrics is None:
-                for objective_losses in losses:
-                    if len(np.unique(objective_losses)) == 1:
-                        mean = lower_bound = upper_bound = objective_losses[0]
-                    else:
-                        (mean, (lower_bound, upper_bound)), _, _ = bayes_mvs(
-                            objective_losses, alpha=0.9
-                        )
-                    estimates.append((mean, lower_bound, upper_bound))
-            else:
-                estimates = [
-                    (abs(metric), *metric.confidence_interval(alpha=0.9)[1])
-                    for metric in metrics
-                ]
-
             if self.average_case:
-                values = tuple(mean for mean, _, _ in estimates)
+                # With two distinct losses, the posterior mean returned by
+                # bayes_mvs is undefined even though the sample mean is finite.
+                if metrics is None:
+                    values = tuple(
+                        fmean(objective_losses) for objective_losses in losses
+                    )
+                else:
+                    values = tuple(abs(metric) for metric in metrics)
             else:
+                if metrics is None:
+                    bounds = []
+                    for objective_losses in losses:
+                        if len(np.unique(objective_losses)) == 1:
+                            bounds.append((objective_losses[0], objective_losses[0]))
+                        else:
+                            bounds.append(bayes_mvs(objective_losses, alpha=0.9)[0][1])
+                else:
+                    bounds = [
+                        metric.confidence_interval(alpha=0.9)[1] for metric in metrics
+                    ]
+
                 values = tuple(
                     upper_bound if direction == "minimize" else lower_bound
-                    for direction, (_, lower_bound, upper_bound) in zip(
-                        self.directions, estimates
+                    for direction, (lower_bound, upper_bound) in zip(
+                        self.directions, bounds
                     )
                 )
 

@@ -146,6 +146,46 @@ def test_multi_objective_loss_optimization():
         _ = optimizer.best_pipeline
 
 
+def test_average_case_with_two_different_losses():
+    class DistancePipeline(Pipeline):
+        def __init__(self):
+            super().__init__()
+            self.param = Integer(0, 1)
+
+        def __call__(self, data):
+            return self.param
+
+        def loss(self, data, output):
+            return (data - output) ** 2
+
+        def get_direction(self):
+            return "minimize"
+
+    optimizer = Optimizer(DistancePipeline(), sampler=GridSampler({"param": [0, 1]}))
+    result = optimizer.tune([0, 3], n_iterations=2, show_progress=False)
+
+    assert sorted(trial.value for trial in optimizer.study_.trials) == [2.5, 4.5]
+    assert result == {"loss": 2.5, "params": {"param": 1}}
+
+
+def test_worst_case_keeps_directional_bounds():
+    class TradeoffPipeline(Pipeline):
+        def __call__(self, data):
+            return data
+
+        def loss(self, data, output):
+            return output, output
+
+        def get_direction(self):
+            return "minimize", "maximize"
+
+    optimizer = Optimizer(TradeoffPipeline(), average_case=False)
+    optimizer.tune([1.0, 3.0], n_iterations=1, show_progress=False)
+    upper, lower = optimizer.pareto_front[0]["values"]
+    assert lower < 2.0 < upper
+    assert (lower + upper) / 2 == pytest.approx(2.0)
+
+
 def test_multi_objective_metrics():
     class AccumulatedMetric:
         def __init__(self, name, transform):
@@ -162,8 +202,7 @@ def test_multi_objective_metrics():
             return np.mean(self.values)
 
         def confidence_interval(self, alpha=0.9):
-            value = abs(self)
-            return value, (value, value)
+            pytest.fail("Average-case optimization only needs the aggregate score.")
 
     class TradeoffPipeline(Pipeline):
         def __init__(self):
